@@ -1,5 +1,9 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import DialogueBox from './DialogueBox';
 import {
   delayAfter,
@@ -145,5 +149,131 @@ describe('DialogueBox', () => {
 
   it('hides the line counter for single-line dialogue', () => {
     expect(render({ lines: ['Hello'] })).not.toContain('dialogue-progress');
+  });
+});
+
+function stubMatchMedia(reducedMotion = false) {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
+      matches: reducedMotion && query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+}
+
+describe('DialogueBox interactions (RTL)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('moves focus to the dialog on mount and restores focus to opener on unmount', () => {
+    stubMatchMedia(false);
+    const opener = document.createElement('button');
+    opener.textContent = 'Talk';
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const { unmount } = render(
+      <DialogueBox
+        speakerName="Chai Uncle"
+        portraitUrl="/vendor.png"
+        lines={lines}
+        onClose={noop}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Chai Uncle' });
+    expect(dialog).toHaveFocus();
+
+    unmount();
+    expect(opener).toHaveFocus();
+    opener.remove();
+  });
+
+  it('advances through lines on click and reveals choices and actions at the end', async () => {
+    stubMatchMedia(false);
+    const user = userEvent.setup();
+    const onChoice = vi.fn();
+    const onAction = vi.fn();
+
+    render(
+      <DialogueBox
+        speakerName="Chai Uncle"
+        portraitUrl="/vendor.png"
+        lines={lines}
+        choices={[{ label: 'One cutting chai', onSelect: onChoice }]}
+        actions={[{ label: 'Show on Map', onSelect: onAction }]}
+        onClose={noop}
+      />,
+    );
+
+    // Line 1 is typing -> first click completes line 1.
+    await user.click(screen.getByRole('button', { name: 'Show the whole line' }));
+    expect(screen.getByRole('button', { name: 'Next line' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Replies' })).not.toBeInTheDocument();
+
+    // Second click moves to line 2.
+    await user.click(screen.getByRole('button', { name: 'Next line' }));
+    expect(screen.getByRole('button', { name: 'Show the whole line' })).toBeInTheDocument();
+
+    // Third click completes line 2 and exposes replies + quick actions.
+    await user.click(screen.getByRole('button', { name: 'Show the whole line' }));
+    expect(screen.getByRole('list', { name: 'Replies' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'One cutting chai' }));
+    await user.click(screen.getByRole('button', { name: 'Show on Map' }));
+    expect(onChoice).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports Escape, close button, Space/Enter advancement, and arrow-key option cycling', async () => {
+    stubMatchMedia(true);
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    const { rerender } = render(
+      <DialogueBox
+        speakerName="Chai Uncle"
+        portraitUrl="/vendor.png"
+        lines={['Welcome to Jhalwa!']}
+        choices={[{ label: 'Order tea', onSelect: noop }]}
+        actions={[{ label: 'Rate place', onSelect: noop }]}
+        onClose={onClose}
+      />,
+    );
+
+    // With prefers-reduced-motion: reduce, the single line completes immediately and focuses first option.
+    const choiceBtn = screen.getByRole('button', { name: 'Order tea' });
+    const actionBtn = screen.getByRole('button', { name: 'Rate place' });
+    expect(choiceBtn).toHaveFocus();
+
+    await user.keyboard('{ArrowDown}');
+    expect(actionBtn).toHaveFocus();
+
+    await user.keyboard('{ArrowUp}');
+    expect(choiceBtn).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Close dialogue' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    // When finished with no options, Enter closes the dialog.
+    rerender(
+      <DialogueBox
+        speakerName="Chai Uncle"
+        portraitUrl="/vendor.png"
+        lines={['See you soon!']}
+        onClose={onClose}
+      />,
+    );
+    screen.getByRole('dialog').focus();
+    await user.keyboard('{Enter}');
+    expect(onClose).toHaveBeenCalledTimes(3);
   });
 });

@@ -1,5 +1,16 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const audioMock = vi.hoisted(() => ({
+  playSfx: vi.fn(),
+}));
+
+vi.mock('../../lib/audio', () => audioMock);
+
 import AvatarPicker from './AvatarPicker';
 import {
   AVATARS,
@@ -11,6 +22,8 @@ import {
 import ProfilePage from './ProfilePage';
 
 afterEach(() => {
+  cleanup();
+  audioMock.playSfx.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -85,5 +98,45 @@ describe('AvatarPicker & ProfilePage rendering', () => {
     expect(html).toContain('Equipped Avatar');
     expect(html).toContain('Night Coder');
     expect(html).toContain('Active: Night Coder');
+  });
+});
+
+describe('AvatarPicker interactions (RTL)', () => {
+  it('selects an avatar on click, ignores re-selecting active avatar, and supports arrow/Home/End keys', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+
+    render(<AvatarPicker selectedId="hostel-scholar" onSelect={onSelect} />);
+
+    const first = screen.getByRole('radio', { name: /Hostel Scholar/i });
+    const second = screen.getByRole('radio', { name: /Night Coder/i });
+    const last = screen.getByRole('radio', { name: /Campus Knight/i });
+
+    expect(first).toHaveAttribute('aria-checked', 'true');
+    await user.click(first);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    await user.click(second);
+    expect(onSelect).toHaveBeenCalledWith('night-coder');
+    expect(audioMock.playSfx).toHaveBeenCalledWith('click');
+
+    first.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(second).toHaveFocus();
+    expect(onSelect).toHaveBeenLastCalledWith('night-coder');
+
+    await user.keyboard('{ArrowLeft}');
+    expect(first).toHaveFocus();
+
+    // Wrapping backward from the first item lands on the last avatar.
+    await user.keyboard('{ArrowLeft}');
+    expect(last).toHaveFocus();
+    expect(onSelect).toHaveBeenLastCalledWith('campus-knight');
+
+    await user.keyboard('{Home}');
+    expect(first).toHaveFocus();
+
+    await user.keyboard('{End}');
+    expect(last).toHaveFocus();
   });
 });
