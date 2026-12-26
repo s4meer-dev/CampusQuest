@@ -20,8 +20,15 @@ const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 function toIstLocation(date: DateInput): { day: number; weekMinute: number } {
+  if (
+    date === null ||
+    (typeof date !== 'string' && typeof date !== 'number' && !(date instanceof Date))
+  ) {
+    throw new RangeError('Invalid date');
+  }
+
   const ms = date instanceof Date ? date.getTime() : new Date(date).getTime();
-  if (Number.isNaN(ms)) {
+  if (!Number.isFinite(ms)) {
     throw new RangeError('Invalid date');
   }
 

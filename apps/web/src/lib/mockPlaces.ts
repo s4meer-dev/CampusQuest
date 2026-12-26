@@ -191,14 +191,27 @@ export const mockPlaces: Place[] = [
   },
 ];
 
+const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
 export function formatPriceRange(place: Place): string {
-  if (!place.items.length) {
-    return place.avgCostForTwo === 0 ? 'Free' : `₹${place.avgCostForTwo} for two`;
+  const validPrices = (Array.isArray(place?.items) ? place.items : [])
+    .map((item) => item?.priceInr)
+    .filter(
+      (price): price is number => typeof price === 'number' && Number.isFinite(price) && price >= 0,
+    );
+
+  if (!validPrices.length) {
+    const avg = place?.avgCostForTwo;
+    if (avg === 0) return 'Free';
+    if (typeof avg === 'number' && Number.isFinite(avg) && avg > 0) {
+      return `₹${avg} for two`;
+    }
+    return 'Price unlisted';
   }
 
-  const prices = place.items.map((item) => item.priceInr);
-  const low = Math.min(...prices);
-  const high = Math.max(...prices);
+  const low = Math.min(...validPrices);
+  const high = Math.max(...validPrices);
+  if (low === 0 && high === 0) return 'Free';
   return low === high ? `₹${low}` : `₹${low}–₹${high}`;
 }
 
@@ -206,14 +219,31 @@ export function formatPriceRange(place: Place): string {
 const sampleTime = { day: 1, time: '21:30' };
 export const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-export function formatTime(time: string) {
+export function formatTime(time: string): string {
+  if (typeof time !== 'string' || !TIME_PATTERN.test(time)) {
+    return 'Invalid time';
+  }
   const hour = Number(time.slice(0, 2));
   return `${hour % 12 || 12}${time.slice(2)} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
 export const sampleTimeLabel = `Sample · ${days[sampleTime.day]}, ${formatTime(sampleTime.time)} IST`;
 
-export function getPlaceStatus({ hours }: Place, { day, time } = sampleTime) {
+export function getPlaceStatus(
+  place: Pick<Place, 'hours'>,
+  { day, time } = sampleTime,
+): 'Open' | 'Closed' | 'Hours unlisted' {
+  const hours = place?.hours;
+  if (
+    !Array.isArray(hours) ||
+    !Number.isInteger(day) ||
+    day < 0 ||
+    day > 6 ||
+    !TIME_PATTERN.test(time)
+  ) {
+    return 'Hours unlisted';
+  }
+
   const yesterday = hours.find((row) => row.dayOfWeek === (day + 6) % 7);
   if (yesterday?.crossesMidnight && !yesterday.isClosed && time < yesterday.closeTime) {
     return 'Open';
